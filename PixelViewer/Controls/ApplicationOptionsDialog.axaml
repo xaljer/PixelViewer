@@ -211,6 +211,13 @@
 								</asControls:DialogItem>
 								<Separator asControls:DialogElement.SeparatorType="Item"/>
 
+								<!-- Upsampling algorithm -->
+								<asControls:DialogItem>
+									<TextBlock Text="{asXaml:StringResource ApplicationOptionsDialog.ImageInterpolationMode}" asControls:DialogElement.TextRole="Label"/>
+									<asControls:EnumComboBox EnumType="{x:Type appMedia:ScalingAlgorithm}" asControls:DialogElement.IsDialogItemInput="True" SelectedItem="{Binding ImageInterpolationMode, Mode=TwoWay}"/>
+								</asControls:DialogItem>
+								<Separator asControls:DialogElement.SeparatorType="Item"/>
+
 								<!-- YUV to RGB conversion -->
 								<asControls:DialogItem>
 									<WrapPanel VerticalAlignment="Center">

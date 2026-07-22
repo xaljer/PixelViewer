@@ -1,4 +1,4 @@
-﻿using Carina.PixelViewer.Media;
+using Carina.PixelViewer.Media;
 using Carina.PixelViewer.Media.ImageFilters;
 using Carina.PixelViewer.Media.ImageRenderers;
 using CarinaStudio;
@@ -181,6 +181,16 @@ namespace Carina.PixelViewer.ViewModels
 
 
 		/// <summary>
+		/// Scaling algorithm for displaying image larger than its pixel size (upsampling).
+		/// </summary>
+		public ScalingAlgorithm ImageInterpolationMode
+		{
+			get => this.Settings.GetValueOrDefault(SettingKeys.ImageInterpolationMode);
+			set => this.Settings.SetValue(SettingKeys.ImageInterpolationMode, value);
+		}
+
+
+		/// <summary>
         /// Check whether system defined screen color space is supported or not. 
         /// </summary>
         public bool IsSystemScreenColorSpaceSupported => ColorSpace.IsSystemScreenColorSpaceSupported;
@@ -229,6 +239,8 @@ namespace Carina.PixelViewer.ViewModels
 				this.OnPropertyChanged(nameof(this.EvaluateImageRendererByFileName));
 			else if (key == SettingKeys.HideImageViewerScrollBarsAutomatically)
 				this.OnPropertyChanged(nameof(this.HideImageViewerScrollBarsAutomatically));
+			else if (key == SettingKeys.ImageInterpolationMode)
+				this.OnPropertyChanged(nameof(this.ImageInterpolationMode));
 			else if (key == SettingKeys.MaxRenderedImagesMemoryUsageMB)
 				this.OnPropertyChanged(nameof(this.MaxRenderedImagesMemoryUsageMB));
 			else if (key == SettingKeys.Render32BitColorsOnly)

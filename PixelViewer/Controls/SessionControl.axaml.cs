@@ -13,6 +13,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
+using Carina.PixelViewer.Media;
 using Carina.PixelViewer.Media.Profiles;
 using Carina.PixelViewer.ViewModels;
 using CarinaStudio;
@@ -526,9 +527,16 @@ class SessionControl : UserControl<IAppSuiteApplication>
 				{
 					var displaySize = session.ImageDisplaySize;
 					if (image.Size.Width - 1 > displaySize.Width || image.Size.Height - 1 > displaySize.Height)
+					{
+						// downscaling: always bicubic
 						this.SetValue(EffectiveRenderedImageInterpolationModeProperty, BitmapInterpolationMode.HighQuality);
+					}
 					else
-						this.SetValue(EffectiveRenderedImageInterpolationModeProperty, BitmapInterpolationMode.None);
+					{
+						// upscaling: apply user-selected algorithm
+						this.SetValue(EffectiveRenderedImageInterpolationModeProperty,
+							this.Settings.GetValueOrDefault(SettingKeys.ImageInterpolationMode).ToAvalonia());
+					}
 				}
 			}
 		});
@@ -1969,6 +1977,8 @@ class SessionControl : UserControl<IAppSuiteApplication>
 	{
 		if (e.Key == SettingKeys.HideImageViewerScrollBarsAutomatically)
 			this.SetValue(HideImageViewerScrollBarsAutomaticallyProperty, (bool)e.Value);
+		else if (e.Key == SettingKeys.ImageInterpolationMode)
+			this.updateEffectiveRenderedImageIntModeAction.Schedule();
 		else if (e.Key == SettingKeys.SelectedRenderedImagePixelArgbColorFormat)
 			this.updateSelectedImageDisplayPixelArgbStringAction.Schedule();
 		else if (e.Key == SettingKeys.ShowProcessInfo)

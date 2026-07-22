@@ -1,4 +1,4 @@
-﻿using Carina.PixelViewer.Media;
+using Carina.PixelViewer.Media;
 using CarinaStudio.Configuration;
 using System;
 
@@ -95,6 +95,10 @@ static class SettingKeys
 	/// Reset image filter parameters after opening image source file.
 	/// </summary>
 	public static readonly SettingKey<bool> ResetFilterParamsAfterOpeningSourceFile = new(nameof(ResetFilterParamsAfterOpeningSourceFile), true);
+	/// <summary>
+	/// Scaling algorithm for displaying image larger than its pixel size (upsampling).
+	/// </summary>
+	public static readonly SettingKey<ScalingAlgorithm> ImageInterpolationMode = new(nameof(ImageInterpolationMode), Media.ScalingAlgorithm.NearestNeighbor);
 	/// <summary>
 	/// Reset image plane options after changing image dimensions.
 	/// </summary>

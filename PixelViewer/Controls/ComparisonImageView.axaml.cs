@@ -7,8 +7,10 @@ using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Carina.PixelViewer.Media;
 using Carina.PixelViewer.ViewModels;
 using CarinaStudio;
+using CarinaStudio.Configuration;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -194,6 +196,30 @@ namespace Carina.PixelViewer.Controls
 		}
 
 
+		/// <inheritdoc/>
+		protected override void OnAttachedToLogicalTree(Avalonia.LogicalTree.LogicalTreeAttachmentEventArgs e)
+		{
+			base.OnAttachedToLogicalTree(e);
+			CarinaStudio.Application.CurrentOrNull?.Settings.Let(it => it.SettingChanged += this.OnSettingChanged);
+		}
+
+
+		/// <inheritdoc/>
+		protected override void OnDetachedFromLogicalTree(Avalonia.LogicalTree.LogicalTreeAttachmentEventArgs e)
+		{
+			CarinaStudio.Application.CurrentOrNull?.Settings.Let(it => it.SettingChanged -= this.OnSettingChanged);
+			base.OnDetachedFromLogicalTree(e);
+		}
+
+
+		// Called when application setting changed.
+		void OnSettingChanged(object? sender, SettingChangedEventArgs e)
+		{
+			if (e.Key == SettingKeys.ImageInterpolationMode)
+				this.RefreshCells();
+		}
+
+
 		// Called when a property of the comparison session changed.
 		void OnComparisonSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
 		{
@@ -374,6 +400,15 @@ namespace Carina.PixelViewer.Controls
 			if (imgSize.Width <= 0 || imgSize.Height <= 0)
 				return;
 			var info = cam.GetCellRenderInfo(imgSize, cell.Canvas.Bounds.Size);
+
+			// downscaling: always bicubic; upscaling: apply user-selected algorithm
+			var interpolation = (imgSize.Width - 1 > imgSize.Width * info.Scale
+				|| imgSize.Height - 1 > imgSize.Height * info.Scale)
+				? BitmapInterpolationMode.HighQuality
+				: (this.comparisonSession?.Application.Settings.GetValueOrDefault(SettingKeys.ImageInterpolationMode).ToAvalonia()
+					?? BitmapInterpolationMode.HighQuality);
+			RenderOptions.SetBitmapInterpolationMode(cell.Image, interpolation);
+
 			cell.Image.Width = imgSize.Width * info.Scale;
 			cell.Image.Height = imgSize.Height * info.Scale;
 			Canvas.SetLeft(cell.Image, info.OffsetX);

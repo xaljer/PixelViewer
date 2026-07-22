@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8" ?>
+<?xml version="1.0" encoding="utf-8" ?>
 <ResourceDictionary xmlns="https://github.com/avaloniaui" 
 					xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 					xmlns:sys="clr-namespace:System;assembly=mscorlib">
@@ -31,6 +31,7 @@
 	<sys:String x:Key="String/ApplicationOptionsDialog.HideImageViewerScrollBarsAutomatically">Automatically Hide Image Viewer Scroll Bars</sys:String>
 	<sys:String x:Key="String/ApplicationOptionsDialog.ImageDimensionsEvaluation">Image Dimensions Evaluation</sys:String>
 	<sys:String x:Key="String/ApplicationOptionsDialog.ImageFilter">Image Filter</sys:String>
+	<sys:String x:Key="String/ApplicationOptionsDialog.ImageInterpolationMode">Upsampling Algorithm</sys:String>
 	<sys:String x:Key="String/ApplicationOptionsDialog.ImageFormat">Image Format</sys:String>
 	<sys:String x:Key="String/ApplicationOptionsDialog.MaxRenderedImagesMemoryUsage">Maximum Memory Usage of All Rendered Images (MB)</sys:String>
 	<sys:String x:Key="String/ApplicationOptionsDialog.Render32BitColorsOnly">Render Images Using 32-bit Color Only</sys:String>
@@ -82,6 +83,10 @@
 	<!-- ByteOrdering -->
 	<sys:String x:Key="String/ByteOrdering.BigEndian">Big-Endian</sys:String>
 	<sys:String x:Key="String/ByteOrdering.LittleEndian">Little-Endian</sys:String>
+
+	<!-- ScalingAlgorithm -->
+	<sys:String x:Key="String/ScalingAlgorithm.NearestNeighbor">Normal (Nearest-Neighbor)</sys:String>
+	<sys:String x:Key="String/ScalingAlgorithm.Bicubic">Advanced (Bicubic, Mitchell)</sys:String>
 
 	<!-- ColorSpace -->
 	<sys:String x:Key="String/ColorSpace.Adobe-RGB-1998">Adobe RGB (1998)</sys:String>
