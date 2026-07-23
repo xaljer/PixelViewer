@@ -131,6 +131,8 @@
 	<sys:String x:Key="String/MultiFileOpenModeDialog.Message">您选择了多个文件，想要如何打开？</sys:String>
 	<sys:String x:Key="String/MultiFileOpenModeDialog.Independent">独立查看</sys:String>
 	<sys:String x:Key="String/MultiFileOpenModeDialog.Sequence">作为序列播放</sys:String>
+	<sys:String x:Key="String/MultiFileOpenModeDialog.Compare">对比（2-4 张）</sys:String>
+	<sys:String x:Key="String/SessionControl.FlipComparison">翻转对比 A↔B</sys:String>
 
 	<!-- ImageFormat -->
 	<sys:String x:Key="String/ImageFormat.Bayer_Pattern_8">Bayer 排列 (8 位)</sys:String>

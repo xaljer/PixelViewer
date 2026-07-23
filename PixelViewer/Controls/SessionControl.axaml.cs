@@ -76,6 +76,7 @@ class SessionControl : UserControl<IAppSuiteApplication>
 
 
 	// Static fields.
+	public static readonly StyledProperty<ComparisonSession?> ComparisonProperty = AvaloniaProperty.Register<SessionControl, ComparisonSession?>(nameof(Comparison));
 	static readonly StyledProperty<IImage?> EffectiveRenderedImageProperty = AvaloniaProperty.Register<SessionControl, IImage?>(nameof(EffectiveRenderedImage));
 	static readonly StyledProperty<BitmapInterpolationMode> EffectiveRenderedImageInterpolationModeProperty = AvaloniaProperty.Register<SessionControl, BitmapInterpolationMode>(nameof(EffectiveRenderedImageInterpolationMode), BitmapInterpolationMode.None);
 	static readonly StyledProperty<bool> HideImageViewerScrollBarsAutomaticallyProperty = AvaloniaProperty.Register<SessionControl, bool>(nameof(HideImageViewerScrollBarsAutomatically), true);
@@ -98,9 +99,12 @@ class SessionControl : UserControl<IAppSuiteApplication>
 
 
 	// Fields.
-	readonly ContextMenu alignToIntegerMenu;
 	Screen? attachedScreen;
 	Avalonia.Controls.Window? attachedWindow;
+	IDisposable? comparisonSelectedImageToken;
+	IDisposable? comparisonCameraToken;
+	Session? comparisonFitSession;
+	ComparisonImageView? comparisonImageView;
 	readonly ToggleButton brightnessAndContrastAdjustmentButton;
 	readonly Popup brightnessAndContrastAdjustmentPopup;
 	readonly Border brightnessAndContrastAdjustmentPopupBorder;
@@ -114,18 +118,13 @@ class SessionControl : UserControl<IAppSuiteApplication>
 	readonly ObservableCommandState<object?> canResetSaturationAdjustment = new();
 	readonly ObservableCommandState<object?> canResetShadowAdjustment = new();
 	readonly ObservableCommandState<object?> canResetVibranceAdjustment = new();
-	readonly ObservableCommandState<string> canSaveAsNewProfile = new();
 	readonly ObservableCommandState<Session.ImageSavingParams> canSaveFilteredImage = new();
 	readonly ObservableCommandState<Session.ImageSavingParams> canSaveRenderedImage = new();
 	readonly ForwardedObservableBoolean canSaveImage;
-	readonly MutableObservableValue<bool> canShowEvaluateImageDimensionsMenu = new();
 	readonly ScheduledAction checkAttachedScreenAction;
 	readonly ToggleButton colorAdjustmentButton;
 	readonly Popup colorAdjustmentPopup;
 	readonly Border colorAdjustmentPopupBorder;
-	readonly ComboBox colorSpaceComboBox;
-	readonly ToggleButton evaluateImageDimensionsButton;
-	readonly ContextMenu evaluateImageDimensionsMenu;
 	readonly ToggleButton fileActionsButton;
 	readonly ContextMenu fileActionsMenu;
 	// Pivot point in scrollviewer coords supplied by the active gesture handler (cursor for trackpad, focal point for pinch).
@@ -137,7 +136,6 @@ class SessionControl : UserControl<IAppSuiteApplication>
 	readonly Panel imageContainerBorder;
 	StandardCursorType imageCursorType = StandardCursorType.Arrow;
 	Vector? imagePointerPressedContentPosition;
-	readonly ComboBox imageRendererComboBox;
 	readonly ScrollViewer imageScrollViewer;
 	readonly Thickness imageScrollViewerPadding;
 	readonly Control imageViewerGrid;
@@ -156,7 +154,6 @@ class SessionControl : UserControl<IAppSuiteApplication>
 	double? pinchInitialScale;
 	readonly HashSet<Key> pressedKeys = new();
 	readonly ColumnDefinition renderingParamsPanelColumn;
-	readonly ScrollViewer renderingParamsPanelScrollViewer;
 	readonly ScheduledAction resetPointerPressedOnBrightnessAdjustmentUIAction;
 	readonly ScheduledAction resetPointerPressedOnColorAdjustmentUIAction;
 	readonly ScheduledAction resetPointerPressedOnContrastAdjustmentUIAction;
@@ -209,22 +206,15 @@ class SessionControl : UserControl<IAppSuiteApplication>
 		this.OpenSourceFileCommand = new Command(this.OpenSourceFile, this.canOpenSourceFile);
 		this.ResetBrightnessAndContrastAdjustmentCommand = new Command(this.ResetBrightnessAndContrastAdjustment, this.canResetBrightnessAndContrastAdjustment);
 		this.ResetColorAdjustmentCommand = new Command(this.ResetColorAdjustment, this.canResetColorAndVibranceAdjustment);
-		this.SaveAsNewProfileCommand = new Command(this.SaveAsNewProfile, this.canSaveAsNewProfile);
 		this.SaveImageCommand = new Command(this.SaveImage, this.canSaveImage);
-		this.ShowEvaluateImageDimensionsMenuCommand = new Command(() =>
-		{
-			if (this.evaluateImageDimensionsMenu == null)
-				return;
-			if (this.evaluateImageDimensionsMenu.PlacementTarget is null)
-			{
-				this.evaluateImageDimensionsMenu.Bind(MinWidthProperty, new Binding { Path = $"{nameof(Bounds)}.{nameof(Size.Width)}", Source = this.evaluateImageDimensionsButton });
-				this.evaluateImageDimensionsMenu.PlacementTarget = this.evaluateImageDimensionsButton;
-			}
-			this.evaluateImageDimensionsMenu.Open(this.evaluateImageDimensionsButton);
-		}, this.canShowEvaluateImageDimensionsMenu);
 
 		// load layout
 		AvaloniaXamlLoader.Load(this);
+
+		this.comparisonImageView = this.FindControl<ComparisonImageView>("comparisonImageView");
+
+		// observe comparison context
+		this.GetObservable(ComparisonProperty).Subscribe(new Observer<ComparisonSession?>(this.OnComparisonChanged));
 
 		// setup controls
 		void SetupFilterParamsSliderAndButtons(string name, int group)
@@ -289,22 +279,6 @@ class SessionControl : UserControl<IAppSuiteApplication>
 		}
 		SetupFilterParamsSliderAndButtons("blueColorAdjustment", ColorAdjustmentGroup);
 		SetupFilterParamsSliderAndButtons("brightnessAdjustment", BrightnessAdjustmentGroup);
-		this.alignToIntegerMenu = ((ContextMenu)this.Resources[nameof(alignToIntegerMenu)].AsNonNull()).Also(it =>
-		{
-			it.Closed += (_, _) => this.SynchronizationContext.Post(() =>
-			{
-				if (it.PlacementTarget is ToggleButton toggleButton)
-				{
-					toggleButton.IsChecked = false;
-					(toggleButton.Tag as Control)?.Focus();
-				}
-			});
-			it.Opened += (_, _) => this.SynchronizationContext.Post(() =>
-			{
-				if (it.PlacementTarget is ToggleButton toggleButton)
-					toggleButton.IsChecked = true;
-			});
-		});
 		this.brightnessAndContrastAdjustmentButton = this.Get<ToggleButton>(nameof(brightnessAndContrastAdjustmentButton));
 		this.brightnessAndContrastAdjustmentPopup = this.Get<Popup>(nameof(brightnessAndContrastAdjustmentPopup)).Also(it =>
 		{
@@ -348,14 +322,7 @@ class SessionControl : UserControl<IAppSuiteApplication>
 			it.AddHandler(PointerPressedEvent, (_, e) => e.Handled = true);
 		});
 		this.colorAdjustmentPopupBorder = this.Get<Border>(nameof(colorAdjustmentPopupBorder));
-		this.colorSpaceComboBox = this.Get<ComboBox>(nameof(colorSpaceComboBox));
 		SetupFilterParamsSliderAndButtons("contrastAdjustment", ContrastAdjustmentGroup);
-		this.evaluateImageDimensionsButton = this.Get<ToggleButton>(nameof(this.evaluateImageDimensionsButton));
-		this.evaluateImageDimensionsMenu = ((ContextMenu)this.Resources[nameof(evaluateImageDimensionsMenu)].AsNonNull()).Also(it =>
-		{
-			it.Closed += (_, _) => this.SynchronizationContext.Post(() => this.evaluateImageDimensionsButton.IsChecked = false);
-			it.Opened += (_, _) => this.SynchronizationContext.Post(() => this.evaluateImageDimensionsButton.IsChecked = true);
-		});
 		this.fileActionsButton = this.Get<ToggleButton>(nameof(this.fileActionsButton));
 		this.fileActionsMenu = ((ContextMenu)this.Resources[nameof(fileActionsMenu)].AsNonNull()).Also(it =>
 		{
@@ -374,7 +341,6 @@ class SessionControl : UserControl<IAppSuiteApplication>
 					this.SetValue(PointerPositionOnImageControlProperty, this.latestPointerEventArgsOnImage.GetCurrentPoint(it).Position);
 			}));
 		});
-		this.imageRendererComboBox = this.Get<ComboBox>(nameof(imageRendererComboBox));
 		this.imageScrollViewer = this.Get<ScrollViewer>(nameof(this.imageScrollViewer)).Also(it =>
 		{
 			it.GetObservable(BoundsProperty).Subscribe(_ => this.ReportImageViewportSize(), skipOnNextDuringSubscription: true);
@@ -432,7 +398,6 @@ class SessionControl : UserControl<IAppSuiteApplication>
 					session.RenderingParametersPanelSize = column.Width.Value;
 			}));
 		});
-		this.renderingParamsPanelScrollViewer = this.Get<ScrollViewer>(nameof(renderingParamsPanelScrollViewer));
 		SetupFilterParamsSliderAndButtons("shadowAdjustment", BrightnessAdjustmentGroup);
 #if DEBUG
 		this.Get<Button>("testButton").IsVisible = true;
@@ -442,6 +407,27 @@ class SessionControl : UserControl<IAppSuiteApplication>
 		// load resources
 		this.minImageViewerSizeToHidePanels = this.Application.FindResourceOrDefault<double>("Double/SessionControl.ImageViewer.MinSizeToHidePanels");
 		this.imageScrollViewerPadding = this.Application.FindResourceOrDefault<Thickness>("Thickness/SessionControl.ImageViewer.Padding");
+
+		// comparison flip button (press-and-hold A↔B preview)
+		{
+			var flipBtn = this.FindControl<Button>("comparisonFlipButton")!;
+			flipBtn.AddHandler(PointerPressedEvent, (_, _) =>
+			{
+				var comp = this.Comparison;
+				if (comp is null) return;
+				var idx = comp.SelectedImage is { } sel ? comp.Images.IndexOf(sel) : 0;
+				if (idx == 0) idx = comp.Images.Count > 1 ? 1 : 0;
+				comp.PreviewedImageIndex = idx > 0 ? idx : null;
+			}, RoutingStrategies.Tunnel, handledEventsToo: true);
+			flipBtn.AddHandler(PointerReleasedEvent, (_, _) =>
+			{
+				this.Comparison.Let(it => it.PreviewedImageIndex = null);
+			}, RoutingStrategies.Tunnel, handledEventsToo: true);
+			flipBtn.AddHandler(PointerCaptureLostEvent, (_, _) =>
+			{
+				this.Comparison.Let(it => it.PreviewedImageIndex = null);
+			}, RoutingStrategies.Tunnel, handledEventsToo: true);
+		}
 
 		// create scheduled actions
 		this.checkAttachedScreenAction = new(() =>
@@ -650,6 +636,13 @@ class SessionControl : UserControl<IAppSuiteApplication>
 			var scale = session.ImageDisplayScale;
 			if (this.attachedScreen is not null)
 				scale /= this.attachedScreen.Scaling; // [Workaround]
+			if (!double.IsFinite(scale) || scale <= 0)
+			{
+				// ImageDisplayScale is NaN until the first display-size computation,
+				// and NaN/Infinity bounds will crash the layout pass
+				this.SetValue(SelectedImageDisplayPixelBoundsProperty, default);
+				return;
+			}
 			x = (int)(x * scale + 0.5);
 			y = (int)(y * scale + 0.5);
 			if (scale <= 6.999)
@@ -844,38 +837,98 @@ class SessionControl : UserControl<IAppSuiteApplication>
 	}
 
 
+	// Unified zoom percentage for toolbar display.
+	public static readonly StyledProperty<double> ZoomPercentageProperty = AvaloniaProperty.Register<SessionControl, double>(nameof(ZoomPercentage), 1.0);
+	public double ZoomPercentage { get => this.GetValue(ZoomPercentageProperty); set => this.SetValue(ZoomPercentageProperty, value); }
+	public static readonly StyledProperty<bool> CanComparisonFlipProperty = AvaloniaProperty.Register<SessionControl, bool>(nameof(CanComparisonFlip));
+	public bool CanComparisonFlip { get => this.GetValue(CanComparisonFlipProperty); set => this.SetValue(CanComparisonFlipProperty, value); }
+
 	/// <summary>
-	/// Called when clicking on menu item of align to integer.
+	/// Get or set the comparison context.
 	/// </summary>
-	public void OnAlignToIntegerMenuItemClick(object? sender, RoutedEventArgs e)
+	public ComparisonSession? Comparison
 	{
-		if (this.DataContext is not Session session)
-			return;
-		if (sender is not MenuItem menuItem || !int.TryParse(menuItem.Tag as string, out var bytes))
-			return;
-		if (this.alignToIntegerMenu.PlacementTarget is not { } control)
-			return;
-		(control.Name switch
+		get => this.GetValue(ComparisonProperty);
+		set => this.SetValue(ComparisonProperty, value);
+	}
+
+
+	// Called when the comparison context changed.
+	void OnComparisonChanged(ComparisonSession? comparison)
+	{
+		this.comparisonSelectedImageToken = this.comparisonSelectedImageToken.DisposeAndReturnNull();
+		this.comparisonCameraToken = this.comparisonCameraToken.DisposeAndReturnNull();
+		this.comparisonFitSession?.Let(it => it.PropertyChanged -= this.OnFitInComparison);
+		this.comparisonFitSession = null;
+		if (comparison is not null)
 		{
-			"alignImageHeightButton" => session.AlignImageHeightCommand,
-			"alignImageWidthButton" => session.AlignImageWidthCommand,
-			"alignRowStride1Button" => session.AlignRowStride1Command,
-			"alignRowStride2Button" => session.AlignRowStride2Command,
-			"alignRowStride3Button" => session.AlignRowStride3Command,
-			_ => null,
-		})?.TryExecute(bytes);
+			this.comparisonSelectedImageToken = comparison.GetValueAsObservable(ComparisonSession.SelectedImageProperty)
+				.Subscribe(new Observer<Session?>(image =>
+				{
+					this.comparisonFitSession?.Let(it => it.PropertyChanged -= this.OnFitInComparison);
+					this.comparisonFitSession = image;
+					this.DataContext = image;
+					this.ZoomPercentage = comparison.Camera.Zoom;
+					this.UpdateCanComparisonFlip();
+					if (image is not null)
+						image.PropertyChanged += this.OnFitInComparison;
+				}));
+			this.comparisonCameraToken = comparison.GetValueAsObservable(ComparisonSession.CameraProperty)
+				.Subscribe(new Observer<ComparisonCamera>(cam => this.ZoomPercentage = cam.Zoom));
+			this.ZoomPercentage = comparison.Camera.Zoom;
+			this.UpdateCanComparisonFlip();
+			this.histogramsButton.IsChecked = true; // mini histograms visible by default
+			return;
+		}
+		this.ZoomPercentage = (this.DataContext as Session)?.RequestedImageDisplayScale ?? 1.0;
+		this.CanComparisonFlip = false;
 	}
 
 
-	// Application string resources updated.
-	void OnApplicationStringsUpdated(object? sender, EventArgs e)
+	void UpdateCanComparisonFlip()
 	{
-		var imageRendererTemplate = this.imageRendererComboBox.ItemTemplate;
-		this.imageRendererComboBox.ItemTemplate = null;
-		this.imageRendererComboBox.ItemTemplate = imageRendererTemplate;
+		this.CanComparisonFlip = this.Comparison is { } comp && comp.Images.Count >= 2;
 	}
-	
-	
+
+
+	// In comparison mode, redirect fit-image-to-viewport to the shared camera.
+	void OnFitInComparison(object? sender, PropertyChangedEventArgs e)
+	{
+		if (e.PropertyName != nameof(Session.FitImageToViewport))
+			return;
+		if (sender is not Session session || !session.FitImageToViewport)
+			return;
+		session.FitImageToViewport = false;
+		this.TryComparisonFitToViewport();
+	}
+
+
+	// ---- Unified comparison-zoom dispatch ----
+	// Every toolbar/keyboard/wheel zoom action flows through these three helpers.
+	// Returns true if the operation was handled (comparison mode), false to fall through to normal Session zoom.
+
+	bool TryComparisonFitToViewport()
+	{
+		if (this.Comparison is null || this.comparisonImageView is null) return false;
+		this.comparisonImageView.FitToViewport();
+		return true;
+	}
+
+	bool TryComparisonZoomBy(double factor)
+	{
+		if (this.Comparison is null || this.comparisonImageView is null) return false;
+		this.comparisonImageView.ZoomBy(factor);
+		return true;
+	}
+
+	bool TryComparisonZoomToOneToOne()
+	{
+		if (this.Comparison is null || this.comparisonImageView is null) return false;
+		this.comparisonImageView.ZoomToOneToOne();
+		return true;
+	}
+
+
 	// Called when attached screen changed.
 	void OnAttachedScreenChanged()
 	{
@@ -896,8 +949,6 @@ class SessionControl : UserControl<IAppSuiteApplication>
 		this.AddHandler(DragDrop.DropEvent, this.OnDrop);
 
 		// add event handlers
-		this.Application.StringsUpdated += this.OnApplicationStringsUpdated;
-		Media.ColorSpace.CustomNameChanged += this.OnColorSpaceCustomNameChanged;
 		this.AddHandler(PointerWheelChangedEvent, this.OnPointerWheelChanged, RoutingStrategies.Tunnel);
 
 		// attach to settings
@@ -931,10 +982,12 @@ class SessionControl : UserControl<IAppSuiteApplication>
 		this.canResetSaturationAdjustment.Bind(session.ResetSaturationAdjustmentCommand);
 		this.canResetShadowAdjustment.Bind(session.ResetShadowAdjustmentCommand);
 		this.canResetVibranceAdjustment.Bind(session.ResetVibranceAdjustmentCommand);
-		this.canSaveAsNewProfile.Bind(session.SaveAsNewProfileCommand, "");
 		this.canSaveFilteredImage.Bind(session.SaveFilteredImageCommand, new Session.ImageSavingParams());
 		this.canSaveRenderedImage.Bind(session.SaveRenderedImageCommand, new Session.ImageSavingParams());
-		this.canShowEvaluateImageDimensionsMenu.Update(session.IsSourceOpened);
+
+		// sync histogram button (non-comparison mode only)
+		if (this.Comparison is null)
+			this.histogramsButton.IsChecked = session.IsHistogramsVisible;
 
 		// setup panels
 		Grid.SetColumnSpan(this.imageViewerGrid, session.IsRenderingParametersPanelVisible ? 2 : 4);
@@ -988,17 +1041,7 @@ class SessionControl : UserControl<IAppSuiteApplication>
     }
 
 
-	// Called when custom name of color space changed.
-    void OnColorSpaceCustomNameChanged(object? sender, Media.ColorSpaceEventArgs e)
-    {
-        // [Workaround] Force refreshing content of ComboBox
-        var template = this.colorSpaceComboBox.ItemTemplate;
-        this.colorSpaceComboBox.ItemTemplate = null;
-        this.colorSpaceComboBox.ItemTemplate = template;
-    }
-
-
-    // Called when detached from logical tree.
+	// Called when detached from logical tree.
     protected override void OnDetachedFromLogicalTree(LogicalTreeAttachmentEventArgs e)
 	{
 		// disable drag-drop
@@ -1006,8 +1049,6 @@ class SessionControl : UserControl<IAppSuiteApplication>
 		this.RemoveHandler(DragDrop.DropEvent, this.OnDrop);
 
 		// remove event handlers
-		this.Application.StringsUpdated -= this.OnApplicationStringsUpdated;
-		Media.ColorSpace.CustomNameChanged -= this.OnColorSpaceCustomNameChanged;
 		this.RemoveHandler(PointerWheelChangedEvent, this.OnPointerWheelChanged);
 
 		// detach from settings
@@ -1040,10 +1081,8 @@ class SessionControl : UserControl<IAppSuiteApplication>
 	    this.canResetSaturationAdjustment.Unbind();
 	    this.canResetShadowAdjustment.Unbind();
 	    this.canResetVibranceAdjustment.Unbind();
-	    this.canSaveAsNewProfile.Unbind();
 	    this.canSaveFilteredImage.Unbind();
 	    this.canSaveRenderedImage.Unbind();
-	    this.canShowEvaluateImageDimensionsMenu.Update(false);
 	    this.updateEffectiveRenderedImageAction.Execute();
 	    
 	    // dismiss notification
@@ -1532,8 +1571,10 @@ class SessionControl : UserControl<IAppSuiteApplication>
 					e.Handled = true;
 					break;
 				}
-				case Key.OemPlus:
-					if (!isFocusedOnEditor)
+			case Key.OemPlus:
+				if (!isFocusedOnEditor)
+				{
+					if (!this.TryComparisonZoomBy(1.25))
 					{
 						if (session.FitImageToViewport)
 						{
@@ -1541,11 +1582,14 @@ class SessionControl : UserControl<IAppSuiteApplication>
 							session.FitImageToViewport = false;
 						}
 						session.ZoomInCommand.Execute(null);
-						e.Handled = true;
 					}
-					break;
-				case Key.OemMinus:
-					if (!isFocusedOnEditor)
+					e.Handled = true;
+				}
+				break;
+			case Key.OemMinus:
+				if (!isFocusedOnEditor)
+				{
+					if (!this.TryComparisonZoomBy(1.0 / 1.25))
 					{
 						if (session.FitImageToViewport)
 						{
@@ -1553,9 +1597,10 @@ class SessionControl : UserControl<IAppSuiteApplication>
 							session.FitImageToViewport = false;
 						}
 						session.ZoomOutCommand.Execute(null);
-						e.Handled = true;
 					}
-					break;
+					e.Handled = true;
+				}
+				break;
 				case Key.S:
 					_ = this.SaveImage();
 					e.Handled = true;
@@ -1676,6 +1721,8 @@ class SessionControl : UserControl<IAppSuiteApplication>
 	// Called when changing mouse wheel.
 	void OnPointerWheelChanged(object? sender, PointerWheelEventArgs e)
 	{
+		// [Note] Wheel events over the comparison grid are handled by ComparisonImageView;
+		// the image scroll viewer is hidden (not hit-testable) in comparison mode.
 		if (!this.imageScrollViewer.IsPointerOver)
 			return;
 		if (this.targetImageViewportPivot.HasValue)
@@ -1721,7 +1768,11 @@ class SessionControl : UserControl<IAppSuiteApplication>
 			if (change.OldValue is Session oldSession)
 				this.OnDetachFromSession(oldSession);
 			if (change.NewValue is Session newSession)
+			{
 				this.OnAttachToSession(newSession);
+				if (this.Comparison is null)
+					this.ZoomPercentage = newSession.RequestedImageDisplayScale;
+			}
 		}
 		else if (property == EffectiveRenderedImageProperty)
 			this.updateEffectiveRenderedImageIntModeAction.Schedule();
@@ -1747,6 +1798,10 @@ class SessionControl : UserControl<IAppSuiteApplication>
 			return;
 		switch (e.PropertyName)
 		{
+			case nameof(Session.RequestedImageDisplayScale):
+				if (this.Comparison is null)
+					this.ZoomPercentage = session.RequestedImageDisplayScale;
+				break;
 			case nameof(Session.FitImageToViewport):
 				{
 					// [Workaround] rearrange scroll viewer of the image viewer
@@ -1845,6 +1900,8 @@ class SessionControl : UserControl<IAppSuiteApplication>
 					this.histogramsPanelColumn.Width = new GridLength(0, GridUnitType.Pixel);
 				}
 				this.updateImageViewerShadowMarginAction.Schedule();
+				if (this.Comparison is null)
+					this.histogramsButton.IsChecked = session.IsHistogramsVisible;
 				break;
 			case nameof(Session.IsRenderingImage):
 				if (session.IsRenderingImage && this.insufficientMemoryForRenderedImagesNotification is not null)
@@ -1870,7 +1927,6 @@ class SessionControl : UserControl<IAppSuiteApplication>
 				this.updateImageViewerShadowMarginAction.Schedule();
 				break;
 			case nameof(Session.IsSourceOpened):
-				this.canShowEvaluateImageDimensionsMenu.Update(session.IsSourceOpened);
 				this.updateStatusBarStateAction.Schedule();
 				break;
 			case nameof(Session.IsZooming):
@@ -2043,9 +2099,32 @@ class SessionControl : UserControl<IAppSuiteApplication>
 		}
 
 		// ask how to open multiple files
-		var mode = await new MultiFileOpenModeDialog().ShowDialog<MultiFileOpenMode?>(this.attachedWindow);
+		var mode = await new MultiFileOpenModeDialog(
+			canCompare: fileNames.Count >= 2 && fileNames.Count <= ComparisonSession.MaxImageCount
+		).ShowDialog<MultiFileOpenMode?>(this.attachedWindow);
 		if (mode == null)
 			return;
+
+		// open as a side-by-side comparison
+		if (mode == MultiFileOpenMode.Compare)
+		{
+			if (session.Owner is Workspace comparisonWorkspace)
+			{
+				var comparisonFiles = fileNames as IReadOnlyList<string> ?? new List<string>(fileNames);
+				ImageRenderingProfile? comparisonProfile = null;
+				if (fileNames.Any(f => !Media.FileFormatParsers.FileFormatParsers.HasParserForFileName(f)))
+				{
+					comparisonProfile = await new ImageRenderingProfileSelectionDialog().Also(it =>
+					{
+						it.Bind(ImageRenderingProfileSelectionDialog.MessageProperty, this.GetResourceObservable("String/SessionControl.SelectProfileToOpenFiles"));
+					}).ShowDialog<ImageRenderingProfile?>(this.attachedWindow);
+					if (comparisonProfile == null)
+						return;
+				}
+				comparisonWorkspace.CreateAndAttachComparisonSession(comparisonFiles, comparisonProfile);
+			}
+			return;
+		}
 
 		// play as a single frame sequence
 		if (mode == MultiFileOpenMode.Sequence)
@@ -2177,59 +2256,6 @@ class SessionControl : UserControl<IAppSuiteApplication>
 
 	// Command to reset color adjustment.
 	public ICommand ResetColorAdjustmentCommand { get; }
-
-
-	// Save as new profile.
-	async Task SaveAsNewProfile()
-	{
-		// check state
-		if (this.DataContext is not Session session)
-		{
-			Logger.LogError("No session to save as new profile");
-			return;
-		}
-
-		// find window
-		if (this.attachedWindow == null)
-		{
-			Logger.LogError("No window to show dialog");
-			return;
-		}
-
-		// get name
-		var name = session.GenerateNameForNewProfile();
-		while (true)
-		{
-			// input name
-			name = await new ASControls.TextInputDialog()
-			{
-				InitialText = name,
-				Message = this.GetResourceObservable("String/SessionControl.InputNameOfProfile"),
-			}.ShowDialog(this.attachedWindow);
-			if (string.IsNullOrWhiteSpace(name))
-				return;
-
-			// check name
-			if (ImageRenderingProfiles.ValidateNewUserDefinedProfileName(name))
-				break;
-
-			// show message for duplicate name
-			await new ASControls.MessageDialog()
-			{
-				Icon = ASControls.MessageDialogIcon.Warning,
-				Message = string.Format(this.Application.GetStringNonNull("SessionControl.DuplicateNameOfProfile"), name),
-			}.ShowDialog(this.attachedWindow);
-		}
-
-		// save as new profile
-		session.SaveAsNewProfileCommand.Execute(name);
-	}
-
-
-	/// <summary>
-	/// <see cref="ICommand"/> to save parameters as new profile.
-	/// </summary>
-	public ICommand SaveAsNewProfileCommand { get; }
 
 
 	// Save image to file.
@@ -2425,50 +2451,6 @@ class SessionControl : UserControl<IAppSuiteApplication>
 
 
 	/// <summary>
-	/// Show menu of aligning to integer.
-	/// </summary>
-	public void ShowAlignToIntegerMenu(object? parameters)
-	{
-		if (parameters is not Control control)
-			return;
-		this.alignToIntegerMenu.PlacementTarget = control;
-		this.alignToIntegerMenu.Open(control);
-	}
-
-
-	/// <summary>
-	/// Show color space info.
-	/// </summary>
-	public void ShowColorSpaceInfo()
-	{
-		if (this.DataContext is not Session session || this.attachedWindow == null)
-			return;
-		var colorSpace = session.ColorSpace;
-		_ = new ColorSpaceInfoDialog()
-		{
-			ColorSpace = colorSpace,
-			IsReadOnly = !colorSpace.IsUserDefined,
-		}.ShowDialog(this.attachedWindow);
-	}
-
-
-	/// <summary>
-	/// Show color space management settings in application options.
-	/// </summary>
-	public void ShowColorSpaceManagementOptions()
-	{
-		if (this.attachedWindow != null)
-			this.Application.ShowApplicationOptionsDialogAsync(this.attachedWindow, nameof(ApplicationOptionsDialogSection.ColorSpaceManagement));
-	}
-
-
-	/// <summary>
-	/// <see cref="ICommand"/> to show menu of image dimensions evaluation.
-	/// </summary>
-	public ICommand ShowEvaluateImageDimensionsMenuCommand { get; }
-
-
-	/// <summary>
 	/// Show file actions.
 	/// </summary>
 	public void ShowFileActions()
@@ -2553,11 +2535,40 @@ class SessionControl : UserControl<IAppSuiteApplication>
 	public StatusBarState StatusBarState => this.GetValue(StatusBarStateProperty);
 
 
+	// Histograms button: in comparison mode, toggle mini histograms; otherwise toggle session panel.
+	void OnHistogramsButtonClick(object? sender, RoutedEventArgs e)
+	{
+		var isChecked = this.histogramsButton.IsChecked == true;
+		if (this.Comparison is not null)
+			this.comparisonImageView?.SetMiniHistogramsVisible(isChecked);
+		else
+		{
+			var session = this.DataContext as Session;
+			if (session is not null)
+				session.IsHistogramsVisible = isChecked;
+		}
+	}
+
+	// Zoom toolbar button handlers (redirect to shared camera in comparison mode).
+	void OnZoomInClick(object? sender, RoutedEventArgs e)
+	{
+		if (!this.TryComparisonZoomBy(1.25))
+			(this.DataContext as Session)?.ZoomInCommand.TryExecute();
+	}
+	void OnZoomOutClick(object? sender, RoutedEventArgs e)
+	{
+		if (!this.TryComparisonZoomBy(1.0 / 1.25))
+			(this.DataContext as Session)?.ZoomOutCommand.TryExecute();
+	}
+
+
 	/// <summary>
 	/// Zoom image to 100%.
 	/// </summary>
 	public void ZoomToOriginalImageSize()
 	{
+		if (this.TryComparisonZoomToOneToOne())
+			return;
 		if (this.DataContext is not Session session)
 			return;
 		session.FitImageToViewport = false;

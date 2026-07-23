@@ -154,6 +154,8 @@
 	<sys:String x:Key="String/MultiFileOpenModeDialog.Message">You selected multiple files. How do you want to open them?</sys:String>
 	<sys:String x:Key="String/MultiFileOpenModeDialog.Independent">View Independently</sys:String>
 	<sys:String x:Key="String/MultiFileOpenModeDialog.Sequence">Play as Sequence</sys:String>
+	<sys:String x:Key="String/MultiFileOpenModeDialog.Compare">Compare (2-4 images)</sys:String>
+	<sys:String x:Key="String/SessionControl.FlipComparison">Flip comparison A↔B</sys:String>
 
 	<!-- ImageFormat -->
 	<sys:String x:Key="String/ImageFormat.Android_YUV_420_888">YUV_420_888 (Android)</sys:String>

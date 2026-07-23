@@ -82,7 +82,7 @@ static class FileFormats
         bmp = Register(new FileFormat(app, "Bmp", [ ".bmp" ]));
         cr2 = Register(new FileFormat(app, "Cr2", [ ".cr2" ]));
         dng = Register(new FileFormat(app, "Dng", [ ".dng" ]));
-        heif = Register(new FileFormat(app, "Heif", [ ".heif", ".heic" ]));
+        heif = Register(new FileFormat(app, "Heif", [ ".heif", ".heic", ".hif" ]));
         jpeg = Register(new FileFormat(app, "Jpeg", [ ".jpg", ".jpeg", ".jpe", ".jfif" ]));
         nef = Register(new FileFormat(app, "Nef", [ ".nef" ]));
         png = Register(new FileFormat(app, "Png", [ ".png" ]));

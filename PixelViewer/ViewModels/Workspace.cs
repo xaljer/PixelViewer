@@ -22,12 +22,12 @@ namespace Carina.PixelViewer.ViewModels
 	/// <summary>
 	/// Workspace.
 	/// </summary>
-	class Workspace : MainWindowViewModel
+	class Workspace : MainWindowViewModel, ISessionOwner
 	{
 		/// <summary>
 		/// Property of <see cref="ActivatedSession"/>.
 		/// </summary>
-		public static readonly ObservableProperty<Session?> ActivatedSessionProperty = ObservableProperty.Register<Workspace, Session?>(nameof(ActivatedSession));
+		public static readonly ObservableProperty<IWorkspaceItem?> ActivatedSessionProperty = ObservableProperty.Register<Workspace, IWorkspaceItem?>(nameof(ActivatedSession));
 		/// <summary>
 		/// Property of <see cref="EffectiveScreenColorSpace"/>.
 		/// </summary>
@@ -45,7 +45,7 @@ namespace Carina.PixelViewer.ViewModels
 		// Fields.
 		Screen? currentScreen;
 		IDisposable? sessionActivationToken;
-		readonly ObservableList<Session> sessions = new ObservableList<Session>();
+		readonly ObservableList<IWorkspaceItem> items = new ObservableList<IWorkspaceItem>();
 		readonly ScheduledAction updateEffectiveScreenColorSpaceAction;
 		readonly Observer<Rect> windowBoundsObserver;
 		IDisposable? windowBoundsObserverToken;
@@ -60,7 +60,7 @@ namespace Carina.PixelViewer.ViewModels
 		public Workspace(JsonElement? savedState)
 		{
 			// setup properties
-			this.Sessions = ListExtensions.AsReadOnly(this.sessions);
+			this.Sessions = ListExtensions.AsReadOnly(this.items);
 
 			// setup actions
 			this.updateEffectiveScreenColorSpaceAction = new(async () =>
@@ -121,34 +121,60 @@ namespace Carina.PixelViewer.ViewModels
 
 				this.Logger.LogWarning("Start restoring state");
 
-				// restore sessions
+				// restore items (session or comparison)
 				if (savedState.TryGetProperty(nameof(Sessions), out var jsonProperty) && jsonProperty.ValueKind == JsonValueKind.Array)
 				{
 					foreach (var jsonValue in jsonProperty.EnumerateArray())
-						this.sessions.Add(new Session(this.Application, jsonValue) { Owner = this });
+					{
+						var type = jsonValue.ValueKind == JsonValueKind.Object && jsonValue.TryGetProperty("Type", out var typeJson)
+							? typeJson.GetString()
+							: "Session";
+						if (type == "Comparison")
+						{
+							var comparison = new ComparisonSession(this.Application, jsonValue) { Owner = this };
+							if (comparison.Images.Count == 0)
+							{
+								this.Logger.LogWarning("Skip restoring comparison without image");
+								comparison.Dispose();
+								continue;
+							}
+							this.AttachItem(this.items.Count, comparison);
+						}
+						else
+							this.AttachItem(this.items.Count, new Session(this.Application, jsonValue) { Owner = this });
+					}
 				}
 
-				// restore activated session
+				// restore activated item
 				if (savedState.TryGetProperty(nameof(ActivatedSession), out jsonProperty)
 					&& jsonProperty.TryGetInt32(out var intValue)
 					&& intValue >= 0
-					&& intValue < this.sessions.Count)
+					&& intValue < this.items.Count)
 				{
-					this.SetValue(ActivatedSessionProperty, this.sessions[intValue]);
+					this.SetValue(ActivatedSessionProperty, this.items[intValue]);
 				}
 
-				this.Logger.LogWarning("State restored, session count: {count}", this.sessions.Count);
+				this.Logger.LogWarning("State restored, item count: {count}", this.items.Count);
 			});
 		}
 
 
 		/// <summary>
-		/// Get or set activated session.
+		/// Get or set activated workspace item (single-image session or comparison).
 		/// </summary>
-		public Session? ActivatedSession
+		public IWorkspaceItem? ActivatedSession
 		{
 			get => this.GetValue(ActivatedSessionProperty);
 			set => this.SetValue(ActivatedSessionProperty, value);
+		}
+
+
+		// Attach an item (session or comparison) at index and subscribe to its changes.
+		void AttachItem(int index, IWorkspaceItem item)
+		{
+			item.PropertyChanged += this.OnItemPropertyChanged;
+			this.items.Insert(index, item);
+			this.Logger.LogDebug("Attach item {item} at {index}, count: {count}", item, index, this.items.Count);
 		}
 
 
@@ -166,7 +192,7 @@ namespace Carina.PixelViewer.ViewModels
 				return;
 
 			// check parameter
-			if (index < 0 || index > this.sessions.Count)
+			if (index < 0 || index > this.items.Count)
 				throw new ArgumentOutOfRangeException();
 
 			// detach from current workspace
@@ -174,9 +200,7 @@ namespace Carina.PixelViewer.ViewModels
 
 			// attach
 			session.Owner = this;
-			session.PropertyChanged += this.OnSessionPropertyChanged;
-			this.sessions.Insert(index, session);
-			this.Logger.LogDebug("Attach session {session} at {index}, count: {count}", session, index, this.sessions.Count);
+			this.AttachItem(index, session);
 		}
 
 
@@ -209,7 +233,7 @@ namespace Carina.PixelViewer.ViewModels
 		/// <param name="fileName">Name of source image file.</param>
 		/// <returns>Created <see cref="Session"/>.</returns>
 		public Session CreateAndAttachSession(string? fileName = null) =>
-			this.CreateAndAttachSession(this.Sessions.Count, fileName);
+			this.CreateAndAttachSession(this.items.Count, fileName);
 
 
 		/// <summary>
@@ -254,6 +278,23 @@ namespace Carina.PixelViewer.ViewModels
 
 
 		/// <summary>
+		/// Create a comparison session from 2..4 image files and attach it as a new tab.
+		/// </summary>
+		/// <param name="fileNames">Names of source image files.</param>
+		/// <param name="profile">Optional rendering profile applied to every image.</param>
+		/// <returns>Created <see cref="ComparisonSession"/>.</returns>
+		public ComparisonSession CreateAndAttachComparisonSession(IReadOnlyList<string> fileNames, ImageRenderingProfile? profile = null)
+		{
+			this.VerifyAccess();
+			this.VerifyDisposed();
+			var comparison = new ComparisonSession(this.Application, fileNames, profile) { Owner = this };
+			this.Logger.LogDebug("Create comparison session {session} with {count} images", comparison, fileNames.Count);
+			this.AttachItem(this.items.Count, comparison);
+			return comparison;
+		}
+
+
+		/// <summary>
 		/// Detach given <see cref="Session"/> and close it.
 		/// </summary>
 		/// <param name="session">Session to close.</param>
@@ -277,6 +318,93 @@ namespace Carina.PixelViewer.ViewModels
 
 
 		/// <summary>
+		/// Detach and close any workspace item (session or comparison).
+		/// </summary>
+		/// <param name="item">Item to close.</param>
+		public async Task DetachAndCloseSession(IWorkspaceItem item)
+		{
+			this.VerifyAccess();
+			if (item is Session session)
+			{
+				await this.DetachAndCloseSession(session);
+				return;
+			}
+			if (!this.items.Contains(item))
+				return;
+
+			// detach
+			this.DetachItem(item);
+
+			// wait for completion
+			await this.WaitForNecessaryTaskAsync(item.WaitForNecessaryTasksAsync());
+
+			// dispose
+			(item as IDisposable)?.Dispose();
+		}
+
+
+		/// <summary>
+		/// Attach given workspace item (session or comparison) to this instance.
+		/// </summary>
+		/// <param name="index">Index of item to be placed in <see cref="Sessions"/>.</param>
+		/// <param name="item">Item to attach.</param>
+		public void AttachWorkspaceItem(int index, IWorkspaceItem item)
+		{
+			// check state
+			this.VerifyAccess();
+			this.VerifyDisposed();
+			if (item is Session session)
+			{
+				this.AttachSession(index, session);
+				return;
+			}
+			if (item is not ComparisonSession comparison)
+				throw new ArgumentException($"Unsupported workspace item: {item}.");
+			if (comparison.Owner == this)
+				return;
+
+			// check parameter
+			if (index < 0 || index > this.items.Count)
+				throw new ArgumentOutOfRangeException();
+
+			// detach from current workspace
+			(comparison.Owner as Workspace)?.DetachItem(comparison);
+
+			// attach
+			comparison.Owner = this;
+			this.AttachItem(index, comparison);
+		}
+
+
+		/// <summary>
+		/// Detach given workspace item (session or comparison) from this instance.
+		/// </summary>
+		/// <param name="item">Item to detach.</param>
+		public void DetachItem(IWorkspaceItem item)
+		{
+			// check state
+			this.VerifyAccess();
+			if (item is Session session)
+			{
+				this.DetachSession(session);
+				return;
+			}
+			if (!this.items.Contains(item))
+				return;
+
+			// deactivate
+			if (this.ActivatedSession == item && !this.IsDisposed)
+				this.ActivatedSession = null;
+
+			// detach
+			item.PropertyChanged -= this.OnItemPropertyChanged;
+			(item as ComparisonSession)?.Let(it => it.Owner = null);
+			this.items.Remove(item);
+			this.Logger.LogDebug("Detach item {item}, count: {count}", item, this.items.Count);
+		}
+
+
+		/// <summary>
 		/// Detach given <see cref="Session"/> from this instance.
 		/// </summary>
 		/// <param name="session"><see cref="Session"/> to detach.</param>
@@ -292,24 +420,24 @@ namespace Carina.PixelViewer.ViewModels
 				this.ActivatedSession = null;
 
 			// detach
-			session.PropertyChanged -= this.OnSessionPropertyChanged;
+			session.PropertyChanged -= this.OnItemPropertyChanged;
 			session.Owner = null;
-			this.sessions.Remove(session);
-			this.Logger.LogDebug("Detach session {session}, count: {count}", session, this.sessions.Count);
+			this.items.Remove(session);
+			this.Logger.LogDebug("Detach session {session}, count: {count}", session, this.items.Count);
 		}
 
 
 		// Dispose.
 		protected override void Dispose(bool disposing)
 		{
-			// close all sessions
-			foreach (var session in this.sessions)
+			// close all items
+			foreach (var item in this.items)
 			{
-				this.Logger.LogWarning("Close session {session} when disposing workspace", session);
-				session.PropertyChanged -= this.OnSessionPropertyChanged;
-				session.Dispose();
+				this.Logger.LogWarning("Close item {item} when disposing workspace", item);
+				item.PropertyChanged -= this.OnItemPropertyChanged;
+				(item as IDisposable)?.Dispose();
 			}
-			this.sessions.Clear();
+			this.items.Clear();
 
 			// detach from settings
 			this.Settings.SettingChanged -= this.OnSettingChanged;
@@ -325,21 +453,26 @@ namespace Carina.PixelViewer.ViewModels
 		public ColorSpace EffectiveScreenColorSpace => this.GetValue(EffectiveScreenColorSpaceProperty);
 
 
+		/// <inheritdoc/>
+		public IObservable<ColorSpace> GetEffectiveScreenColorSpaceObservable() =>
+			this.GetValueAsObservable(EffectiveScreenColorSpaceProperty);
+
+
 		/// <summary>
-		/// Move given session in <see cref="Sessions"/>.
+		/// Move given item in <see cref="Sessions"/>.
 		/// </summary>
-		/// <param name="index">Index of session to be moved.</param>
+		/// <param name="index">Index of item to be moved.</param>
 		/// <param name="newIndex">Index of new position in <see cref="Sessions"/> before moving.</param>
 		public void MoveSession(int index, int newIndex)
 		{
 			this.VerifyAccess();
-			if (index < 0 || index >= this.sessions.Count)
+			if (index < 0 || index >= this.items.Count)
 				throw new ArgumentOutOfRangeException();
-			if (newIndex < 0 || newIndex >= this.sessions.Count)
+			if (newIndex < 0 || newIndex >= this.items.Count)
 				throw new ArgumentOutOfRangeException();
 			if (index == newIndex)
 				return;
-			this.sessions.Move(index, newIndex);
+			this.items.Move(index, newIndex);
 		}
 
 
@@ -353,19 +486,19 @@ namespace Carina.PixelViewer.ViewModels
 				this.sessionActivationToken = this.sessionActivationToken.DisposeAndReturnNull();
 
 				// check value
-				var newSession = (newValue as Session);
-				if (newSession != null && !this.sessions.Contains(newSession))
+				var newItem = (newValue as IWorkspaceItem);
+				if (newItem != null && !this.items.Contains(newItem))
 				{
-					this.Logger.LogError("Invalid session: {newSession}", newSession);
+					this.Logger.LogError("Invalid item: {newItem}", newItem);
 					this.SynchronizationContext.Post(() => this.ActivatedSession = null);
 					return;
 				}
 
 				// activate
-				if (newSession != null)
+				if (newItem != null)
 				{
-					this.Logger.LogDebug("Activate session {newSession}", newSession);
-					this.sessionActivationToken = newSession.Activate();
+					this.Logger.LogDebug("Activate item {newItem}", newItem);
+					this.sessionActivationToken = newItem.Activate();
 				}
 				this.InvalidateTitle();
 			}
@@ -386,18 +519,13 @@ namespace Carina.PixelViewer.ViewModels
         }
 
 
-        // Called when property of session changed.
-        void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        // Called when property of an item changed.
+        void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
 		{
-			if (sender is not Session session)
+			if (sender is not IWorkspaceItem item)
 				return;
-			switch (e.PropertyName)
-			{
-				case nameof(Session.Title):
-					if (session == this.ActivatedSession)
-						this.InvalidateTitle();
-					break;
-			}
+			if (e.PropertyName == nameof(item.Title) && item == this.ActivatedSession)
+				this.InvalidateTitle();
 		}
 
 
@@ -428,20 +556,39 @@ namespace Carina.PixelViewer.ViewModels
 
 
 		/// <inheritdoc/>
+		public IEnumerable<Session> OwnedSessions
+		{
+			get
+			{
+				foreach (var item in this.items)
+				{
+					if (item is Session session)
+						yield return session;
+					else if (item is ComparisonSession comparison)
+					{
+						foreach (var child in comparison.Images)
+							yield return child;
+					}
+				}
+			}
+		}
+
+
+		/// <inheritdoc/>
         public override bool SaveState(Utf8JsonWriter writer)
         {
 			// start object
 			writer.WriteStartObject();
 
-			// save sessions
+			// save items
 			writer.WritePropertyName(nameof(Sessions));
 			writer.WriteStartArray();
-			foreach (var session in this.sessions)
-				session.SaveState(writer);
+			foreach (var item in this.items)
+				item.SaveState(writer);
 			writer.WriteEndArray();
 
-			// save activated session
-			var index = this.ActivatedSession != null ? this.sessions.IndexOf(this.ActivatedSession) : -1;
+			// save activated item
+			var index = this.ActivatedSession != null ? this.items.IndexOf(this.ActivatedSession) : -1;
 			if (index >= 0)
 				writer.WriteNumber(nameof(ActivatedSession), index);
 
@@ -452,9 +599,9 @@ namespace Carina.PixelViewer.ViewModels
 
 
         /// <summary>
-        /// Get all <see cref="Session"/>s.
+        /// Get all workspace items (single-image sessions and comparisons).
         /// </summary>
-        public IList<Session> Sessions { get; }
+        public IList<IWorkspaceItem> Sessions { get; }
 
 
 		/// <summary>

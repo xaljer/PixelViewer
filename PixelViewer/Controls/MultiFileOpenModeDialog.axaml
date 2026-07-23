@@ -18,6 +18,7 @@
 			<StackPanel Classes="Dialog_ControlButtonsPanel">
 				<Button asControls:DialogElement.ButtonRole="Control" Click="OnIndependentButtonClick" Content="{asXaml:StringResource MultiFileOpenModeDialog.Independent}"/>
 				<Button asControls:DialogElement.ButtonRole="Control" Click="OnSequenceButtonClick" Content="{asXaml:StringResource MultiFileOpenModeDialog.Sequence}"/>
+				<Button Name="compareButton" asControls:DialogElement.ButtonRole="Control" Click="OnCompareButtonClick" Content="{asXaml:StringResource MultiFileOpenModeDialog.Compare}"/>
 				<Button asControls:DialogElement.ButtonRole="Control" Command="{Binding #dialog.Close}" Content="{asXaml:StringResource Common.Cancel}"/>
 			</StackPanel>
 		</Border>

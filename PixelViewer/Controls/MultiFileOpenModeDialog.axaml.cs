@@ -1,3 +1,4 @@
+using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using CarinaStudio.AppSuite.Controls;
@@ -20,6 +21,10 @@ namespace Carina.PixelViewer.Controls
 		/// Open all files as a single frame sequence.
 		/// </summary>
 		Sequence,
+		/// <summary>
+		/// Open the files as a single side-by-side comparison.
+		/// </summary>
+		Compare,
 	}
 
 
@@ -33,15 +38,29 @@ namespace Carina.PixelViewer.Controls
 
 
 		// Constructor.
-		public MultiFileOpenModeDialog()
+		public MultiFileOpenModeDialog() : this(false)
+		{ }
+
+
+		// Constructor.
+		public MultiFileOpenModeDialog(bool canCompare)
 		{
 			AvaloniaXamlLoader.Load(this);
+			this.FindControl<Button>("compareButton")!.IsEnabled = canCompare;
 		}
 
 
 		// Generate result.
 		protected override Task<object?> GenerateResultAsync(CancellationToken cancellationToken) =>
 			Task.FromResult((object?)this.result);
+
+
+		// Open files as a comparison.
+		void OnCompareButtonClick(object? sender, RoutedEventArgs e)
+		{
+			this.result = MultiFileOpenMode.Compare;
+			this.GenerateResultCommand.TryExecute();
+		}
 
 
 		// Open files independently.
