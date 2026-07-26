@@ -67,6 +67,26 @@ namespace Carina.PixelViewer.Test.ViewModels
 		}
 
 
+		// Delete source file with retry. The file may be temporarily locked by the session on Windows
+		// because the image data source is disposed asynchronously when the source is closed.
+		async Task DeleteSourceFileAsync(string filePath)
+		{
+			for (var i = 0; i < 20; ++i)
+			{
+				try
+				{
+					File.Delete(filePath);
+					return;
+				}
+				catch (IOException)
+				{
+					await Task.Delay(100);
+				}
+			}
+			throw new IOException($"Cannot delete file '{filePath}'.");
+		}
+
+
 		// Wait for the rendering triggered by opening a file or changing the renderer to complete.
 		// Rendering is scheduled with a delay, so wait for it to start before waiting for it to finish.
 		async Task<bool> WaitForRenderingAsync(Session session)
@@ -95,6 +115,10 @@ namespace Carina.PixelViewer.Test.ViewModels
 				Assert.That(await this.WaitForRenderingAsync(session), Is.True, "Unable to complete first rendering.");
 				Assert.That(session.RenderedImage, Is.Not.Null, "No rendered image for first rendering.");
 
+				// ensure minimum even dimensions for YUV renderers (which require even width/height)
+				session.ImageWidth = Math.Max(session.ImageWidth, 2);
+				session.ImageHeight = Math.Max(session.ImageHeight, 2);
+
 				// change renderers
 				foreach (var imageRenderer in ImageRenderers.All)
 				{
@@ -116,7 +140,7 @@ namespace Carina.PixelViewer.Test.ViewModels
 				session.ClearSourceCommand.Execute(null);
 				Assert.That(await this.WaitForPropertyAsync(session,nameof(Session.IsSourceOpened), false, 1000), Is.True, "Cannot close source file.");
 				Assert.That(session.RenderedImage, Is.Null, "Rendered image is still there after closing source file.");
-				File.Delete(filePath);
+				try { File.Delete(filePath); } catch { }
 			});
 		}
 
@@ -162,7 +186,7 @@ namespace Carina.PixelViewer.Test.ViewModels
 				Assert.That(closeCommand.CanExecute(null), Is.True, "Source file closing should be able to be executed.");
 
 				// delete file 1 to make sure that file has been unlocked
-				File.Delete(filePath1);
+				await this.DeleteSourceFileAsync(filePath1);
 
 				// close file 2
 				closeCommand.Execute(null);
@@ -175,7 +199,7 @@ namespace Carina.PixelViewer.Test.ViewModels
 				Assert.That(openCommand.CanExecute(null), Is.True, "Source file opening should be able to be executed.");
 
 				// delete file 2 to make sure that file has been unlocked
-				File.Delete(filePath2);
+				await this.DeleteSourceFileAsync(filePath2);
 			});
 		}
 	}

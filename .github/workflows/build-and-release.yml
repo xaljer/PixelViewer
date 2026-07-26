@@ -1,0 +1,173 @@
+name: CI / Build and Release
+
+on:
+  push:
+    branches:
+      - "**"
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+*"
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Create GitHub Release"
+        type: boolean
+        default: false
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore
+        run: dotnet restore PixelViewer.Test
+
+      - name: Test
+        run: dotnet test PixelViewer.Test -c Release --no-restore --verbosity normal
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x86
+          - os: windows-latest
+            rid: win-x64
+          - os: windows-latest
+            rid: win-arm64
+          - os: ubuntu-latest
+            rid: linux-x64
+          - os: ubuntu-latest
+            rid: linux-arm64
+          - os: macos-latest
+            rid: osx-x64
+          - os: macos-latest
+            rid: osx-arm64
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Extract version
+        id: version
+        shell: pwsh
+        run: |
+          [xml]$csproj = Get-Content PixelViewer/PixelViewer.csproj
+          $informationalVersion = ($csproj.Project.PropertyGroup | Where-Object { $_.Version }).Version
+          $assemblyVersion = ($csproj.Project.PropertyGroup | Where-Object { $_.AssemblyVersion }).AssemblyVersion
+          echo "informational_version=$informationalVersion" >> $env:GITHUB_OUTPUT
+          echo "assembly_version=$assemblyVersion" >> $env:GITHUB_OUTPUT
+          echo "Package version: $informationalVersion ($assemblyVersion)"
+
+      - name: Restore
+        run: dotnet restore PixelViewer -r ${{ matrix.rid }}
+
+      - name: Publish
+        run: >
+          dotnet publish PixelViewer
+          -c Release
+          -r ${{ matrix.rid }}
+          --self-contained true
+          -p:PublishTrimmed=true
+          -p:PublishReadyToRun=false
+
+      - name: Bundle App (macOS)
+        if: startsWith(matrix.os, 'macos')
+        run: >
+          dotnet msbuild PixelViewer
+          -t:BundleApp
+          -property:Configuration=Release
+          -p:SelfContained=true
+          -p:PublishSingleFile=false
+          -p:PublishTrimmed=true
+          -p:RuntimeIdentifier=${{ matrix.rid }}
+          -p:PublishReadyToRun=false
+
+      - name: Copy macOS icon
+        if: startsWith(matrix.os, 'macos')
+        run: |
+          mkdir -p Packages
+          cp PixelViewer/PixelViewer.icns PixelViewer/bin/Release/net10.0/${{ matrix.rid }}/publish/PixelViewer.app/Contents/Resources/PixelViewer.icns
+          rm -f PixelViewer/bin/Release/net10.0/${{ matrix.rid }}/publish/PixelViewer.app/Contents/MacOS/libMono*.dylib 2>/dev/null
+          rm -f PixelViewer/bin/Release/net10.0/${{ matrix.rid }}/publish/PixelViewer.app/Contents/MacOS/*.png 2>/dev/null
+          rm -f PixelViewer/bin/Release/net10.0/${{ matrix.rid }}/publish/PixelViewer.app/Contents/MacOS/*.pdb 2>/dev/null
+
+      - name: Create package (Windows)
+        if: startsWith(matrix.os, 'windows')
+        shell: pwsh
+        run: |
+          $publishDir = "PixelViewer/bin/Release/net10.0/${{ matrix.rid }}/publish"
+          $zipName = "PixelViewer-${{ steps.version.outputs.informational_version }}-${{ matrix.rid }}.zip"
+          Compress-Archive -Force -Path "$publishDir/*" -DestinationPath $zipName
+
+      - name: Create package (Linux)
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          publishDir="PixelViewer/bin/Release/net10.0/${{ matrix.rid }}/publish"
+          zipName="PixelViewer-${{ steps.version.outputs.informational_version }}-${{ matrix.rid }}.zip"
+          cd "$publishDir"
+          zip -r "../../../../../../$zipName" .
+
+      - name: Create package (macOS)
+        if: startsWith(matrix.os, 'macos')
+        run: |
+          appPath="PixelViewer/bin/Release/net10.0/${{ matrix.rid }}/publish/PixelViewer.app"
+          zipName="PixelViewer-${{ steps.version.outputs.informational_version }}-${{ matrix.rid }}.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$appPath" "$zipName"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: PixelViewer-${{ matrix.rid }}
+          path: PixelViewer-*.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/') || github.event.inputs.create_release == 'true'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Extract version
+        id: version
+        shell: pwsh
+        run: |
+          [xml]$csproj = Get-Content PixelViewer/PixelViewer.csproj
+          $informationalVersion = ($csproj.Project.PropertyGroup | Where-Object { $_.Version }).Version
+          echo "informational_version=$informationalVersion" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/download-artifact@v5
+        with:
+          merge-multiple: true
+          path: artifacts
+
+      - name: List artifacts
+        run: ls -la artifacts/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.version.outputs.informational_version }}
+          files: artifacts/*.zip
+          generate_release_notes: true
+          fail_on_unmatched_files: true
